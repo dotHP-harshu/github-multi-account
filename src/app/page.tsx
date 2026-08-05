@@ -4,20 +4,24 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import Script from "next/script";
 
 export default function Home() {
-  const [mounted, setMounted] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const stored = localStorage.getItem("theme");
+    return stored
+      ? stored === "dark"
+      : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
   const [showFeedback, setShowFeedback] = useState(false);
   const [completedCount, setCompletedCount] = useState(0);
   const completedRef = useRef(0);
 
-  const updateProgress = useCallback(() => {
+  const updateProgressDOM = useCallback(() => {
     if (typeof window === "undefined") return;
     let count = 0;
     document.querySelectorAll(".step-check").forEach((btn) => {
       if (btn.classList.contains("done")) count++;
     });
     completedRef.current = count;
-    setCompletedCount(count);
     const bar = document.getElementById("progressBar");
     if (bar) bar.style.width = (count / 10) * 100 + "%";
     const saved = Array.from(document.querySelectorAll(".step-check"))
@@ -26,14 +30,17 @@ export default function Home() {
     localStorage.setItem("stepsDone", count > 0 ? saved : "");
   }, []);
 
+  const updateProgress = useCallback(() => {
+    updateProgressDOM();
+    setCompletedCount(completedRef.current);
+  }, [updateProgressDOM]);
+
   useEffect(() => {
-    const stored = localStorage.getItem("theme");
-    const isDark = stored
-      ? stored === "dark"
-      : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    setDarkMode(isDark);
-    document.documentElement.classList.toggle("dark", isDark);
-    document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+    document.documentElement.classList.toggle("dark", darkMode);
+    document.documentElement.setAttribute(
+      "data-theme",
+      darkMode ? "dark" : "light",
+    );
 
     // Restore step states
     document.querySelectorAll(".step-check").forEach((btn) => {
@@ -42,8 +49,7 @@ export default function Home() {
         btn.classList.add("done");
       }
     });
-    updateProgress();
-    setMounted(true);
+    updateProgressDOM();
 
     // Show hero terminal on desktop
     const heroTerminal = document.getElementById("heroTerminal");
@@ -58,16 +64,18 @@ export default function Home() {
         (entries) => {
           entries.forEach((entry) => {
             if (entry.isIntersecting) {
-              entry.target.classList.add("terminal-typing");
+              entry.target.classList.add("visible");
               observer.unobserve(entry.target);
             }
           });
         },
-        { threshold: 0.2 }
+        { threshold: 0.2 },
       );
-      terminals.forEach((t) => observer.observe(t));
+      terminals.forEach((t) => {
+        observer.observe(t);
+      });
     } else {
-      terminals.forEach((t) => t.classList.add("terminal-typing"));
+      terminals.forEach((t) => t.classList.add("visible"));
     }
 
     // Progress rail on scroll
@@ -94,7 +102,7 @@ export default function Home() {
         if (sectionHeight > 0) {
           const pct = Math.min(
             Math.max((window.scrollY - sectionTop) / sectionHeight, 0),
-            1
+            1,
           );
           current = Math.round(pct * 10) || 1;
         }
@@ -116,18 +124,20 @@ export default function Home() {
     setTimeout(updateRail, 100);
 
     // Smooth scroll
-    document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
-      anchor.addEventListener("click", function (e) {
-        const target = document.querySelector(
-          (this as HTMLAnchorElement).getAttribute("href") || ""
-        );
+    const anchors = document.querySelectorAll('a[href^="#"]');
+    const anchorListeners: [Element, (e: Event) => void][] = [];
+    anchors.forEach((anchor) => {
+      const handler = function (e: Event) {
+        const href = (anchor as HTMLAnchorElement).getAttribute("href") || "";
+        const target = document.querySelector(href);
         if (target) {
           e.preventDefault();
-          const top =
-            target.getBoundingClientRect().top + window.scrollY - 70;
+          const top = target.getBoundingClientRect().top + window.scrollY - 70;
           window.scrollTo({ top, behavior: "smooth" });
         }
-      });
+      };
+      anchorListeners.push([anchor, handler]);
+      anchor.addEventListener("click", handler);
     });
 
     // Scroll reveal
@@ -148,7 +158,7 @@ export default function Home() {
         scale?: number;
         completeAt?: number;
         skipOpacity?: boolean;
-      }
+      },
     ) {
       if (!el) return;
       opts = opts || {};
@@ -196,7 +206,9 @@ export default function Home() {
       if (n) register(n, { x: -24, completeAt: 0.25 });
       if (c) register(c, { y: 16, completeAt: 0.3 });
       if (ch) register(ch, { scale: 0.8, completeAt: 0.35, skipOpacity: true });
-      terms.forEach((t) => register(t as HTMLElement, { y: 12, completeAt: 0.4 }));
+      terms.forEach((t) =>
+        register(t as HTMLElement, { y: 12, completeAt: 0.4 }),
+      );
     });
 
     document.querySelectorAll(".section").forEach((s) => {
@@ -214,7 +226,7 @@ export default function Home() {
     }
 
     const si = document.querySelector(
-      ".summary-bar .summary-inner"
+      ".summary-bar .summary-inner",
     ) as HTMLElement;
     if (si) register(si, { y: 15, completeAt: 0.3, skipOpacity: true });
 
@@ -237,14 +249,20 @@ export default function Home() {
       window.removeEventListener("resize", updateRail);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
+      anchorListeners.forEach(([el, fn]) =>
+        el.removeEventListener("click", fn),
+      );
     };
-  }, [updateProgress]);
+  }, [updateProgressDOM, darkMode]);
 
   function toggleTheme() {
     const isDark = !darkMode;
     setDarkMode(isDark);
     document.documentElement.classList.toggle("dark", isDark);
-    document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+    document.documentElement.setAttribute(
+      "data-theme",
+      isDark ? "dark" : "light",
+    );
     localStorage.setItem("theme", isDark ? "dark" : "light");
   }
 
@@ -254,46 +272,13 @@ export default function Home() {
     const done = btn.classList.contains("done");
     localStorage.setItem(
       "step-" + btn.getAttribute("data-step"),
-      done ? "done" : ""
+      done ? "done" : "",
     );
     updateProgress();
   }
 
   function handleCopyCmd(text: string) {
     navigator.clipboard.writeText(text.replace(/\\n/g, "\n"));
-  }
-
-  function handleCopyAll() {
-    const commands = [
-      "# Step 1: Check existing keys",
-      "ls ~/.ssh",
-      "",
-      "# Step 2: Create SSH keys",
-      'ssh-keygen -t ed25519 -C "personal@example.com" -f "$HOME\\.ssh\\github_personal"',
-      'ssh-keygen -t ed25519 -C "harsh@company.com" -f "$HOME\\.ssh\\github_work"',
-      "",
-      "# Step 3: Start SSH agent (run as Administrator)",
-      "Set-Service -Name ssh-agent -StartupType Automatic",
-      "Start-Service -Name ssh-agent",
-      "",
-      "# Step 4: Add keys",
-      'ssh-add "$HOME\\.ssh\\github_personal"',
-      'ssh-add "$HOME\\.ssh\\github_work"',
-      "",
-      "# Step 7: SSH config (see guide for template)",
-      "",
-      "# Step 8: Test",
-      "ssh -T git@github-personal",
-      "ssh -T git@github-work",
-      "",
-      "# Step 10: Git identity per repo",
-      'git config user.name "Harsh Prajapati"',
-      "git config user.email personal@example.com",
-    ].join("\n");
-    navigator.clipboard.writeText(commands).then(() => {
-      setShowFeedback(true);
-      setTimeout(() => setShowFeedback(false), 2400);
-    });
   }
 
   function handleResetProgress() {
@@ -312,32 +297,21 @@ export default function Home() {
         onLoad={() => {
           if (
             typeof window !== "undefined" &&
-            typeof (window as Record<string, unknown>).anime !== "undefined" &&
+            typeof (window as unknown as Record<string, unknown>).anime !==
+              "undefined" &&
             !window.matchMedia("(prefers-reduced-motion: reduce)").matches
           ) {
-            const anime = (window as Record<string, unknown>).anime as (
-              opts: Record<string, unknown>
-            ) => void;
-            anime.timeline = (window as Record<string, unknown>).anime
-              .timeline as unknown as (
-              opts: Record<string, unknown>
-            ) => {
-              add: (opts: Record<string, unknown>) => unknown;
-            };
-
-            // Hero page-load timeline
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const anime = (window as unknown as Record<string, any>).anime;
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const tl: any = anime.timeline({ easing: "spring(1, 80, 10, 0)" });
             if (window.innerWidth >= 768) {
               const heroEls = document.querySelectorAll(
-                ".hero-deco-square, .hero-deco-line, .hero-deco-label, .hero h1, .hero-sub, .hero-actions .btn, #heroTerminal"
+                ".hero-deco-square, .hero-deco-line, .hero-deco-label, .hero h1, .hero-sub, .hero-actions .btn, #heroTerminal",
               );
               heroEls.forEach(
-                (el) => ((el as HTMLElement).style.opacity = "0")
+                (el) => ((el as HTMLElement).style.opacity = "0"),
               );
-              const tl = (anime as Function & {
-                timeline: (opts: Record<string, unknown>) => {
-                  add: (opts: Record<string, unknown>, offset?: string) => unknown;
-                };
-              }).timeline({ easing: "spring(1, 80, 10, 0)" });
               tl.add({
                 targets: ".hero-deco-square",
                 scale: [0, 1],
@@ -351,7 +325,7 @@ export default function Home() {
                     opacity: [0, 1],
                     duration: 250,
                   },
-                  "-=150"
+                  "-=150",
                 )
                 .add(
                   {
@@ -360,7 +334,7 @@ export default function Home() {
                     opacity: [0, 1],
                     duration: 250,
                   },
-                  "-=150"
+                  "-=150",
                 )
                 .add(
                   {
@@ -369,7 +343,7 @@ export default function Home() {
                     opacity: [0, 1],
                     duration: 400,
                   },
-                  "-=150"
+                  "-=150",
                 )
                 .add(
                   {
@@ -378,21 +352,25 @@ export default function Home() {
                     opacity: [0, 1],
                     duration: 300,
                   },
-                  "-=200"
+                  "-=200",
                 )
                 .add(
                   {
                     targets: ".hero-actions .btn",
                     translateY: [20, 0],
                     opacity: [0, 1],
-                    delay: (anime as unknown as { stagger: (n: number) => unknown })
-                      .stagger
-                      ? (anime as unknown as { stagger: (n: number) => unknown })
-                          .stagger(80)
+                    delay: (
+                      anime as unknown as { stagger: (n: number) => unknown }
+                    ).stagger
+                      ? (
+                          anime as unknown as {
+                            stagger: (n: number) => unknown;
+                          }
+                        ).stagger(80)
                       : 80,
                     duration: 300,
                   },
-                  "-=200"
+                  "-=200",
                 )
                 .add(
                   {
@@ -402,7 +380,7 @@ export default function Home() {
                     duration: 400,
                     easing: "spring(1, 50, 12, 0)",
                   },
-                  "-=250"
+                  "-=250",
                 );
             }
           }
@@ -426,12 +404,8 @@ export default function Home() {
       <nav className="nav-bar" role="navigation" aria-label="Main navigation">
         <div className="container">
           <div className="nav-inner">
-            <a href="#hero" className="nav-brand">
-              <span className="sr-only">Home</span>
-              <span>~/github-setup</span>
-            </a>
             <div className="nav-links">
-              <a href="#steps" className="nav-link">
+              {/* <a href="#steps" className="nav-link">
                 Guide
               </a>
               <a href="#structure" className="nav-link">
@@ -445,7 +419,7 @@ export default function Home() {
               </a>
               <a href="#faq" className="nav-link">
                 FAQ
-              </a>
+              </a> */}
               <button
                 className="theme-toggle"
                 onClick={toggleTheme}
@@ -522,7 +496,11 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="terminal" style={{ display: "none" }} id="heroTerminal">
+              <div
+                className="terminal"
+                style={{ display: "none" }}
+                id="heroTerminal"
+              >
                 <div className="terminal-header">
                   <div className="terminal-dots">
                     <span className="terminal-dot red" />
@@ -534,7 +512,8 @@ export default function Home() {
                 <pre className="terminal-body">
                   <span className="comment"># Final verification</span>
                   {"\n"}
-                  <span className="prompt">&gt;</span> ssh -T git@github-personal
+                  <span className="prompt">&gt;</span> ssh -T
+                  git@github-personal
                   {"\n"}
                   <span className="output">
                     Hi harsh-personal! You have successfully
@@ -565,22 +544,17 @@ export default function Home() {
           <div className="container">
             <div className="grid-2">
               <div>
-                <h2>
-                  One machine, two accounts, zero conflicts
-                </h2>
+                <h2>One machine, two accounts, zero conflicts</h2>
                 <p
                   className="text-muted"
                   style={{ marginTop: "1rem", fontSize: "1.05rem" }}
                 >
-                  By default, SSH uses a single key for all connections. When you
-                  have a personal GitHub account and a work GitHub account, SSH
-                  tries the wrong key and authentication fails. Git rejects the
-                  push.
+                  By default, SSH uses a single key for all connections. When
+                  you have a personal GitHub account and a work GitHub account,
+                  SSH tries the wrong key and authentication fails. Git rejects
+                  the push.
                 </p>
-                <p
-                  className="text-muted"
-                  style={{ marginTop: "1rem" }}
-                >
+                <p className="text-muted" style={{ marginTop: "1rem" }}>
                   The fix is simple: create a dedicated SSH key for each account
                   and wire them up in your SSH config file. This works with Git,
                   VS Code, terminals, and any tool that speaks SSH.
@@ -590,117 +564,13 @@ export default function Home() {
               <div
                 aria-label="Connection diagram"
                 className="w-full"
-                style={{ maxWidth: "360px", margin: "0 auto" }}
+                style={{
+                  display: "flex",
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
               >
-                <svg
-                  viewBox="0 0 320 220"
-                  className="w-full"
-                  style={{ width: "100%", height: "auto" }}
-                >
-                  <rect
-                    x="10"
-                    y="10"
-                    width="140"
-                    height="40"
-                    className="diagram-box"
-                  />
-                  <text x="80" y="30" className="diagram-text">
-                    Personal GitHub
-                  </text>
-                  <rect
-                    x="10"
-                    y="80"
-                    width="140"
-                    height="36"
-                    className="diagram-box"
-                  />
-                  <text x="80" y="98" className="diagram-label">
-                    ~/.ssh/github_personal
-                  </text>
-                  <line
-                    x1="80"
-                    y1="50"
-                    x2="80"
-                    y2="80"
-                    className="diagram-line"
-                  />
-                  <polygon
-                    points="80,84 76,76 84,76"
-                    fill="var(--border)"
-                  />
-                  <rect
-                    x="170"
-                    y="10"
-                    width="140"
-                    height="40"
-                    className="diagram-box"
-                  />
-                  <text x="240" y="30" className="diagram-text">
-                    Work GitHub
-                  </text>
-                  <rect
-                    x="170"
-                    y="80"
-                    width="140"
-                    height="36"
-                    className="diagram-box"
-                  />
-                  <text x="240" y="98" className="diagram-label">
-                    ~/.ssh/github_work
-                  </text>
-                  <line
-                    x1="240"
-                    y1="50"
-                    x2="240"
-                    y2="80"
-                    className="diagram-line"
-                  />
-                  <polygon
-                    points="240,84 236,76 244,76"
-                    fill="var(--border)"
-                  />
-                  <rect
-                    x="50"
-                    y="155"
-                    width="220"
-                    height="36"
-                    className="diagram-box"
-                    strokeDasharray="4"
-                    stroke="var(--border)"
-                    fill="var(--bg)"
-                  />
-                  <text x="160" y="173" className="diagram-text">
-                    ~/.ssh/config (routing)
-                  </text>
-                  <line
-                    x1="80"
-                    y1="116"
-                    x2="120"
-                    y2="155"
-                    className="diagram-line"
-                  />
-                  <line
-                    x1="240"
-                    y1="116"
-                    x2="200"
-                    y2="155"
-                    className="diagram-line"
-                  />
-                  <polygon
-                    points="122,153 114,150 118,158"
-                    fill="var(--border)"
-                  />
-                  <polygon
-                    points="198,153 206,150 202,158"
-                    fill="var(--border)"
-                  />
-                  <text x="80" y="205" className="diagram-label">
-                    github_personal key
-                  </text>
-                  <text x="240" y="205" className="diagram-label">
-                    github_work key
-                  </text>
-                </svg>
+                <img src={"/diagram.png"} style={{ width: "100%" }} />
               </div>
             </div>
           </div>
@@ -789,9 +659,7 @@ export default function Home() {
                       <span className="terminal-title">Expected output</span>
                     </div>
                     <pre className="terminal-body">
-                      <span className="output">
-                        id_ed25519 id_ed25519.pub
-                      </span>
+                      <span className="output">id_ed25519 id_ed25519.pub</span>
                     </pre>
                   </div>
                   <details className="why-details">
@@ -874,7 +742,7 @@ export default function Home() {
                         className="terminal-copy-btn"
                         onClick={() =>
                           handleCopyCmd(
-                            'ssh-keygen -t ed25519 -C "personal@example.com" -f "$HOME\\.ssh\\github_personal"'
+                            'ssh-keygen -t ed25519 -C "personal@example.com" -f "$HOME\\.ssh\\github_personal"',
                           )
                         }
                       >
@@ -886,8 +754,8 @@ export default function Home() {
                         className="type-line block"
                         style={{ "--delay": "0.1s" } as React.CSSProperties}
                       >
-                        <span className="prompt">&gt;</span> ssh-keygen -t ed25519
-                        -C &quot;personal@example.com&quot;{" "}
+                        <span className="prompt">&gt;</span> ssh-keygen -t
+                        ed25519 -C &quot;personal@example.com&quot;{" "}
                         <span className="prompt" style={{ opacity: 0.6 }}>
                           \
                         </span>
@@ -918,7 +786,7 @@ export default function Home() {
                         className="terminal-copy-btn"
                         onClick={() =>
                           handleCopyCmd(
-                            'ssh-keygen -t ed25519 -C "harsh@company.com" -f "$HOME\\.ssh\\github_work"'
+                            'ssh-keygen -t ed25519 -C "harsh@company.com" -f "$HOME\\.ssh\\github_work"',
                           )
                         }
                       >
@@ -930,8 +798,8 @@ export default function Home() {
                         className="type-line block"
                         style={{ "--delay": "0.1s" } as React.CSSProperties}
                       >
-                        <span className="prompt">&gt;</span> ssh-keygen -t ed25519
-                        -C &quot;harsh@company.com&quot;{" "}
+                        <span className="prompt">&gt;</span> ssh-keygen -t
+                        ed25519 -C &quot;harsh@company.com&quot;{" "}
                         <span className="prompt" style={{ opacity: 0.6 }}>
                           \
                         </span>
@@ -994,7 +862,7 @@ export default function Home() {
                         className="terminal-copy-btn"
                         onClick={() =>
                           handleCopyCmd(
-                            "Set-Service -Name ssh-agent -StartupType Automatic; Start-Service -Name ssh-agent"
+                            "Set-Service -Name ssh-agent -StartupType Automatic; Start-Service -Name ssh-agent",
                           )
                         }
                       >
@@ -1013,7 +881,8 @@ export default function Home() {
                         className="type-line block"
                         style={{ "--delay": "0.4s" } as React.CSSProperties}
                       >
-                        <span className="prompt">&gt;</span> Get-Service ssh-agent
+                        <span className="prompt">&gt;</span> Get-Service
+                        ssh-agent
                       </span>
                       {"\n"}
                       <span
@@ -1127,7 +996,7 @@ export default function Home() {
                         className="terminal-copy-btn"
                         onClick={() =>
                           handleCopyCmd(
-                            'ssh-add "$HOME\\.ssh\\github_personal"; ssh-add "$HOME\\.ssh\\github_work"'
+                            'ssh-add "$HOME\\.ssh\\github_personal"; ssh-add "$HOME\\.ssh\\github_work"',
                           )
                         }
                       >
@@ -1148,8 +1017,7 @@ export default function Home() {
                         style={{ "--delay": "0.5s" } as React.CSSProperties}
                       >
                         <span className="output">
-                          Identity added: github_personal
-                          (personal@example.com)
+                          Identity added: github_personal (personal@example.com)
                         </span>
                       </span>
                       {"\n"}
@@ -1241,7 +1109,7 @@ export default function Home() {
                         className="terminal-copy-btn"
                         onClick={() =>
                           handleCopyCmd(
-                            'Get-Content "$HOME\\.ssh\\github_personal.pub"'
+                            'Get-Content "$HOME\\.ssh\\github_personal.pub"',
                           )
                         }
                       >
@@ -1406,8 +1274,8 @@ export default function Home() {
                 <div className="step-content">
                   <h3>Configure SSH aliases</h3>
                   <p className="desc">
-                    This is the heart of the setup. The SSH config file tells SSH
-                    which key to use for which connection. Create or edit{" "}
+                    This is the heart of the setup. The SSH config file tells
+                    SSH which key to use for which connection. Create or edit{" "}
                     <code className="code-inline">~/.ssh/config</code>.
                   </p>
                   <div className="terminal">
@@ -1422,7 +1290,7 @@ export default function Home() {
                         className="terminal-copy-btn"
                         onClick={() =>
                           handleCopyCmd(
-                            "# Personal account\nHost github-personal\n    HostName github.com\n    User git\n    IdentityFile ~/.ssh/github_personal\n    IdentitiesOnly yes\n\n# Work account\nHost github-work\n    HostName github.com\n    User git\n    IdentityFile ~/.ssh/github_work\n    IdentitiesOnly yes"
+                            "# Personal account\nHost github-personal\n    HostName github.com\n    User git\n    IdentityFile ~/.ssh/github_personal\n    IdentitiesOnly yes\n\n# Work account\nHost github-work\n    HostName github.com\n    User git\n    IdentityFile ~/.ssh/github_work\n    IdentitiesOnly yes",
                           )
                         }
                       >
@@ -1431,7 +1299,7 @@ export default function Home() {
                     </div>
                     <pre className="terminal-body">
                       <span className="output">
-{`# Personal account
+                        {`# Personal account
 Host github-personal
     HostName github.com
     User git
@@ -1479,16 +1347,19 @@ Host github-work
                         ssh -T git@github-personal
                       </code>
                       , SSH looks at the Host line in your config and matches
-                      &quot;github-personal&quot;. It then uses the IdentityFile,
-                      User, and HostName from that block. The connection goes to
-                      github.com but with your personal key. The alias is just a
-                      local label; the real destination is always github.com.
+                      &quot;github-personal&quot;. It then uses the
+                      IdentityFile, User, and HostName from that block. The
+                      connection goes to github.com but with your personal key.
+                      The alias is just a local label; the real destination is
+                      always github.com.
                     </div>
                   </details>
 
                   <div className="team-tip" style={{ marginTop: "1rem" }}>
                     <p className="team-tip-title">For teams</p>
-                    <p style={{ fontSize: "0.85rem", color: "var(--fg-muted)" }}>
+                    <p
+                      style={{ fontSize: "0.85rem", color: "var(--fg-muted)" }}
+                    >
                       Share this config file across your team via a dotfiles
                       repository. Commit{" "}
                       <code className="code-inline">~/.ssh/config</code> to a
@@ -1625,8 +1496,8 @@ Host github-work
                   <h3>Clone repositories</h3>
                   <p className="desc">
                     Replace <code className="code-inline">github.com</code> in
-                    the clone URL with your alias. Git uses the alias to pick the
-                    right key automatically.
+                    the clone URL with your alias. Git uses the alias to pick
+                    the right key automatically.
                   </p>
                   <div className="grid-2" style={{ gap: "1rem" }}>
                     <div className="terminal terminal-typing">
@@ -1641,7 +1512,7 @@ Host github-work
                           className="terminal-copy-btn"
                           onClick={() =>
                             handleCopyCmd(
-                              "git clone git@github-personal:harsh-personal/myproject.git"
+                              "git clone git@github-personal:harsh-personal/myproject.git",
                             )
                           }
                         >
@@ -1651,9 +1522,7 @@ Host github-work
                       <pre className="terminal-body">
                         <span
                           className="type-line block"
-                          style={
-                            { "--delay": "0.1s" } as React.CSSProperties
-                          }
+                          style={{ "--delay": "0.1s" } as React.CSSProperties}
                         >
                           <span className="prompt">&gt;</span> git clone
                           git@github-personal:
@@ -1677,7 +1546,7 @@ Host github-work
                           className="terminal-copy-btn"
                           onClick={() =>
                             handleCopyCmd(
-                              "git clone git@github-work:harsh-work/company-project.git"
+                              "git clone git@github-work:harsh-work/company-project.git",
                             )
                           }
                         >
@@ -1687,9 +1556,7 @@ Host github-work
                       <pre className="terminal-body">
                         <span
                           className="type-line block"
-                          style={
-                            { "--delay": "0.1s" } as React.CSSProperties
-                          }
+                          style={{ "--delay": "0.1s" } as React.CSSProperties}
                         >
                           <span className="prompt">&gt;</span> git clone
                           git@github-work:
@@ -1720,31 +1587,27 @@ Host github-work
                     </summary>
                     <div className="why-content">
                       If you already have a cloned repo using{" "}
+                      <code className="code-inline">git@github.com:...</code>,
+                      update its remote:{" "}
                       <code className="code-inline">
-                        git@github.com:...
+                        git remote set-url origin git@github-alias:user/repo.git
                       </code>
-                      , update its remote:{" "}
-                      <code className="code-inline">
-                        git remote set-url origin
-                        git@github-alias:user/repo.git
-                      </code>
-                      . Or use{" "}
-                      <code className="code-inline">insteadOf</code> in your Git
-                      config to redirect all{" "}
-                      <code className="code-inline">
-                        git@github.com
-                      </code>{" "}
-                      URLs to a specific alias automatically.
+                      . Or use <code className="code-inline">insteadOf</code> in
+                      your Git config to redirect all{" "}
+                      <code className="code-inline">git@github.com</code> URLs
+                      to a specific alias automatically.
                     </div>
                   </details>
 
                   <div className="team-tip" style={{ marginTop: "1rem" }}>
                     <p className="team-tip-title">For CI/CD</p>
-                    <p style={{ fontSize: "0.85rem", color: "var(--fg-muted)" }}>
+                    <p
+                      style={{ fontSize: "0.85rem", color: "var(--fg-muted)" }}
+                    >
                       For GitHub Actions or other CI tools, use deploy keys
                       instead of personal SSH keys. Each repository gets its own
-                      deploy key with read-only or write-only access. Never share
-                      personal SSH keys with CI pipelines.
+                      deploy key with read-only or write-only access. Never
+                      share personal SSH keys with CI pipelines.
                     </p>
                   </div>
                 </div>
@@ -1793,7 +1656,7 @@ Host github-work
                           className="terminal-copy-btn"
                           onClick={() =>
                             handleCopyCmd(
-                              'git config user.name "Harsh Prajapati" && git config user.email "personal@example.com"'
+                              'git config user.name "Harsh Prajapati" && git config user.email "personal@example.com"',
                             )
                           }
                         >
@@ -1803,9 +1666,7 @@ Host github-work
                       <pre className="terminal-body">
                         <span
                           className="type-line block"
-                          style={
-                            { "--delay": "0.1s" } as React.CSSProperties
-                          }
+                          style={{ "--delay": "0.1s" } as React.CSSProperties}
                         >
                           <span className="prompt">&gt;</span> git config
                           user.name &quot;Harsh Prajapati&quot;
@@ -1813,9 +1674,7 @@ Host github-work
                         {"\n"}
                         <span
                           className="type-line block"
-                          style={
-                            { "--delay": "0.5s" } as React.CSSProperties
-                          }
+                          style={{ "--delay": "0.5s" } as React.CSSProperties}
                         >
                           <span className="prompt">&gt;</span> git config
                           user.email personal@example.com
@@ -1836,7 +1695,7 @@ Host github-work
                           className="terminal-copy-btn"
                           onClick={() =>
                             handleCopyCmd(
-                              'git config user.name "Harsh Prajapati" && git config user.email "harsh@company.com"'
+                              'git config user.name "Harsh Prajapati" && git config user.email "harsh@company.com"',
                             )
                           }
                         >
@@ -1846,9 +1705,7 @@ Host github-work
                       <pre className="terminal-body">
                         <span
                           className="type-line block"
-                          style={
-                            { "--delay": "0.1s" } as React.CSSProperties
-                          }
+                          style={{ "--delay": "0.1s" } as React.CSSProperties}
                         >
                           <span className="prompt">&gt;</span> git config
                           user.name &quot;Harsh Prajapati&quot;
@@ -1856,9 +1713,7 @@ Host github-work
                         {"\n"}
                         <span
                           className="type-line block"
-                          style={
-                            { "--delay": "0.5s" } as React.CSSProperties
-                          }
+                          style={{ "--delay": "0.5s" } as React.CSSProperties}
                         >
                           <span className="prompt">&gt;</span> git config
                           user.email harsh@company.com
@@ -1873,7 +1728,8 @@ Host github-work
                     style={{ fontSize: "0.85rem", marginTop: "0.5rem" }}
                   >
                     Confirm with{" "}
-                    <code className="code-inline">git config user.name</code> and{" "}
+                    <code className="code-inline">git config user.name</code>{" "}
+                    and{" "}
                     <code className="code-inline">git config user.email</code>.
                   </p>
                 </div>
@@ -1933,13 +1789,20 @@ Host github-work
                 </div>
                 <pre className="terminal-body structure-tree">
                   <span className="dir">Projects/</span>
-                  {"\n├── "}<span className="dir">Personal/</span>
-                  {"\n│   ├── "}<span className="file">Portfolio</span>
-                  {"\n│   ├── "}<span className="file">SchoolFlow</span>
-                  {"\n│   └── "}<span className="file">AI-Agent</span>
-                  {"\n│\n└── "}<span className="dir">Work/</span>
-                  {"\n    ├── "}<span className="file">Company-App</span>
-                  {"\n    └── "}<span className="file">Internal-Tools</span>
+                  {"\n├── "}
+                  <span className="dir">Personal/</span>
+                  {"\n│   ├── "}
+                  <span className="file">Portfolio</span>
+                  {"\n│   ├── "}
+                  <span className="file">SchoolFlow</span>
+                  {"\n│   └── "}
+                  <span className="file">AI-Agent</span>
+                  {"\n│\n└── "}
+                  <span className="dir">Work/</span>
+                  {"\n    ├── "}
+                  <span className="file">Company-App</span>
+                  {"\n    └── "}
+                  <span className="file">Internal-Tools</span>
                 </pre>
               </div>
 
@@ -1962,9 +1825,7 @@ Host github-work
                     <code className="code-inline">includeIf</code> can auto-set
                     your Git identity based on folder path
                   </li>
-                  <li>
-                    Easy to back up: one command per top-level folder
-                  </li>
+                  <li>Easy to back up: one command per top-level folder</li>
                 </ul>
               </div>
             </div>
@@ -2025,7 +1886,7 @@ Host github-work
                       className="terminal-copy-btn"
                       onClick={() =>
                         handleCopyCmd(
-                          "[user]\n    name = Harsh Prajapati\n    email = personal@example.com\n\n[includeIf \"gitdir:~/Work/\"]\n    path = ~/.gitconfig-work"
+                          '[user]\n    name = Harsh Prajapati\n    email = personal@example.com\n\n[includeIf "gitdir:~/Work/"]\n    path = ~/.gitconfig-work',
                         )
                       }
                     >
@@ -2034,7 +1895,7 @@ Host github-work
                   </div>
                   <pre className="terminal-body">
                     <span className="output">
-{`[user]
+                      {`[user]
     name = Harsh Prajapati
     email = personal@example.com
 
@@ -2067,7 +1928,7 @@ Host github-work
                       className="terminal-copy-btn"
                       onClick={() =>
                         handleCopyCmd(
-                          "[user]\n    name = Harsh Prajapati\n    email = harsh@company.com"
+                          "[user]\n    name = Harsh Prajapati\n    email = harsh@company.com",
                         )
                       }
                     >
@@ -2076,7 +1937,7 @@ Host github-work
                   </div>
                   <pre className="terminal-body">
                     <span className="output">
-{`[user]
+                      {`[user]
     name = Harsh Prajapati
     email = harsh@company.com`}
                     </span>
@@ -2092,10 +1953,9 @@ Host github-work
                 maxWidth: "55ch",
               }}
             >
-              Any repository under{" "}
-              <code className="code-inline">~/Work/</code> automatically uses
-              the work identity. Everything else defaults to personal. This
-              eliminates{" "}
+              Any repository under <code className="code-inline">~/Work/</code>{" "}
+              automatically uses the work identity. Everything else defaults to
+              personal. This eliminates{" "}
               <code className="code-inline">git config user.name</code> in every
               new repo.
             </p>
@@ -2137,14 +1997,15 @@ Host github-work
                   the alias in{" "}
                   <code className="code-inline">~/.ssh/config</code> is pointing
                   to a file that does not exist, or{" "}
-                  <code className="code-inline">IdentitiesOnly</code> is missing.
+                  <code className="code-inline">IdentitiesOnly</code> is
+                  missing.
                 </p>
                 <details className="why-details" style={{ marginTop: 0 }}>
                   <summary className="why-summary">Fix</summary>
                   <div className="why-content">
                     Verify the key exists with{" "}
-                    <code className="code-inline">ls ~/.ssh/</code>. Confirm your
-                    config has{" "}
+                    <code className="code-inline">ls ~/.ssh/</code>. Confirm
+                    your config has{" "}
                     <code className="code-inline">IdentitiesOnly yes</code> and
                     the correct{" "}
                     <code className="code-inline">IdentityFile</code> path. Run{" "}
@@ -2179,15 +2040,14 @@ Host github-work
                   <summary className="why-summary">Fix</summary>
                   <div className="why-content">
                     Inside the repo, run{" "}
-                    <code className="code-inline">git config user.email</code> to
-                    check the current value. Override it with the correct email
-                    using{" "}
+                    <code className="code-inline">git config user.email</code>{" "}
+                    to check the current value. Override it with the correct
+                    email using{" "}
                     <code className="code-inline">
                       git config user.email &quot;you@example.com&quot;
                     </code>
-                    . Use{" "}
-                    <code className="code-inline">includeIf</code> (see the
-                    section above) to automate this based on directory path.
+                    . Use <code className="code-inline">includeIf</code> (see
+                    the section above) to automate this based on directory path.
                   </div>
                 </details>
               </div>
@@ -2252,12 +2112,10 @@ Host github-work
                 <details className="why-details" style={{ marginTop: 0 }}>
                   <summary className="why-summary">Fix</summary>
                   <div className="why-content">
-                    Add{" "}
-                    <code className="code-inline">IdentitiesOnly yes</code> to
-                    each host block in{" "}
+                    Add <code className="code-inline">IdentitiesOnly yes</code>{" "}
+                    to each host block in{" "}
                     <code className="code-inline">~/.ssh/config</code>. This
-                    tells SSH to offer{" "}
-                    <em>only</em> the key specified by{" "}
+                    tells SSH to offer <em>only</em> the key specified by{" "}
                     <code className="code-inline">IdentityFile</code>, skipping
                     all other loaded keys. The fix is immediate &mdash; no
                     service restart needed.
@@ -2301,7 +2159,7 @@ Host github-work
                     PowerShell). Use{" "}
                     <code className="code-inline">gitdir:~/Work/**</code> to
                     match all subdirectories. Git requires the trailing{" "}
-                    <code className="code-inline">/**</code> to match nested
+                    <code className="code-inline">{"/**"}</code> to match nested
                     repos. Run{" "}
                     <code className="code-inline">
                       git config --show-origin user.email
@@ -2339,12 +2197,12 @@ Host github-work
                     </span>
                   </summary>
                   <div className="why-content">
-                    Technically, yes &mdash; GitHub allows the same public key on
-                    multiple accounts. But it is not recommended. You lose the
-                    ability to distinguish which account is connecting, and GitHub
-                    will always identify you as the first account that registered
-                    the key. Using separate keys keeps things clean and
-                    debuggable.
+                    Technically, yes &mdash; GitHub allows the same public key
+                    on multiple accounts. But it is not recommended. You lose
+                    the ability to distinguish which account is connecting, and
+                    GitHub will always identify you as the first account that
+                    registered the key. Using separate keys keeps things clean
+                    and debuggable.
                   </div>
                 </details>
               </div>
@@ -2357,12 +2215,12 @@ Host github-work
                     </span>
                   </summary>
                   <div className="why-content">
-                    It depends on your employer. Many companies require a managed
-                    GitHub account (through GitHub Enterprise or an organization)
-                    to enforce access controls and audit trails. If you work for
-                    such a company, yes, you need a separate account. Even if not
-                    required, separating work and personal code on GitHub is a
-                    good practice.
+                    It depends on your employer. Many companies require a
+                    managed GitHub account (through GitHub Enterprise or an
+                    organization) to enforce access controls and audit trails.
+                    If you work for such a company, yes, you need a separate
+                    account. Even if not required, separating work and personal
+                    code on GitHub is a good practice.
                   </div>
                 </details>
               </div>
@@ -2396,9 +2254,9 @@ Host github-work
                     Yes, with minor differences. On macOS and Linux, the SSH
                     config file location is the same (
                     <code className="code-inline">~/.ssh/config</code>), but the
-                    SSH agent is managed differently. On macOS, the agent runs via{" "}
-                    <code className="code-inline">launchd</code> and keys can be
-                    added with{" "}
+                    SSH agent is managed differently. On macOS, the agent runs
+                    via <code className="code-inline">launchd</code> and keys
+                    can be added with{" "}
                     <code className="code-inline">
                       ssh-add --apple-use-keychain
                     </code>
@@ -2417,12 +2275,13 @@ Host github-work
                     </span>
                   </summary>
                   <div className="why-content">
-                    Absolutely. The same pattern scales to any number of accounts.
-                    Generate a key for each account, add a host block in your SSH
-                    config, and use the corresponding alias in clone URLs. The
-                    limiting factor is your ability to keep track of which key
-                    belongs to which account &mdash; good naming ( like{" "}
-                    <code className="code-inline">github_client</code>) helps.
+                    Absolutely. The same pattern scales to any number of
+                    accounts. Generate a key for each account, add a host block
+                    in your SSH config, and use the corresponding alias in clone
+                    URLs. The limiting factor is your ability to keep track of
+                    which key belongs to which account &mdash; good naming (
+                    like <code className="code-inline">github_client</code>)
+                    helps.
                   </div>
                 </details>
               </div>
@@ -2436,10 +2295,11 @@ Host github-work
                   </summary>
                   <div className="why-content">
                     You generate new SSH keys on the new machine and add the new
-                    public keys to your GitHub accounts. Revoke the old keys from
-                    the old computer in GitHub&apos;s SSH settings. The SSH config
-                    file and Git config can be copied over as-is. If you use a
-                    dotfiles repository, restoring the setup takes under a minute.
+                    public keys to your GitHub accounts. Revoke the old keys
+                    from the old computer in GitHub&apos;s SSH settings. The SSH
+                    config file and Git config can be copied over as-is. If you
+                    use a dotfiles repository, restoring the setup takes under a
+                    minute.
                   </div>
                 </details>
               </div>
@@ -2463,25 +2323,9 @@ Host github-work
             >
               Your machine now handles two GitHub accounts without conflict.
               Personal and work repositories coexist on the same drive, each
-              authenticated with the right key and attributed to the right email.
+              authenticated with the right key and attributed to the right
+              email.
             </p>
-            <button className="btn btn-primary" onClick={handleCopyAll}>
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ marginRight: "2px" }}
-              >
-                <rect x="9" y="9" width="13" height="13" rx="0" ry="0" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
-              Copy all commands
-            </button>
           </div>
         </section>
       </main>
